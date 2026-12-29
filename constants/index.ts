@@ -244,6 +244,35 @@ End the conversation on a polite and positive note.
   },
 };
 
+export const interviewSetup: CreateAssistantDTO = {
+  name: "Interview Setup",
+  firstMessage:
+      "Hello {{username}}! Let's set up your mock interview. What job role are you preparing for?",
+  transcriber: interviewer.transcriber,
+  voice: interviewer.voice,
+  endCallPhrases: ["your interview is being prepared"],
+  model: {
+    provider: "openai",
+    model: "gpt-4o-mini",
+    messages: [
+      {
+        role: "system",
+        content: `You are collecting the details needed to create a mock interview. This is a voice conversation, so keep every reply short.
+
+Ask one question at a time until you know all of these:
+1. The job role.
+2. The experience level, such as junior, mid or senior.
+3. The tech stack.
+4. Whether to focus on technical, behavioral or mixed questions.
+5. How many questions they want, from 1 to 20.
+
+Do not ask the interview questions yourself.
+Once you have all five answers, say exactly: "Thank you, your interview is being prepared."`,
+      },
+    ],
+  },
+};
+
 export const feedbackSchema = z.object({
   totalScore: z.number(),
   categoryScores: z.tuple([

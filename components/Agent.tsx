@@ -2,10 +2,10 @@
 import Image from 'next/image'
 import { cn } from "@/lib/utils";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { vapi } from "@/lib/vapi.sdk";
-import {interviewer} from "@/constants";
-import {createFeedback} from "@/lib/actions/general.action";
+import {interviewer, interviewSetup} from "@/constants";
+import {createFeedback, generateInterviewFromTranscript} from "@/lib/actions/general.action";
 import {toast} from "sonner";
 
 enum CallStatus {
@@ -25,6 +25,7 @@ const Agent = ({ userName, userId, type,interviewId,questions } : AgentProps) =>
     const [callStatus, setCallStatus] = useState<CallStatus>(CallStatus.INACTIVE);
     const [messages, setMessages] = useState<SavedMessage[]>([]);
     const [vapiError, setVapiError] = useState<string | null>(null);
+    const hasGenerated = useRef(false);
 
 
     useEffect(() => {
@@ -39,8 +40,10 @@ const Agent = ({ userName, userId, type,interviewId,questions } : AgentProps) =>
         const onSpeechStart = () => setIsSpeaking(true);
         const onSpeechEnd = () => setIsSpeaking(false);
         const onError = (error: Error) => {
+            // Vapi reports the assistant hanging up as an error; call-end handles it.
+            if (JSON.stringify(error)?.includes("Meeting has ended")) return;
             console.log('Vapi error', error);
-            const msg = error?.message?.toLowerCase() ?? "";
+            const msg = typeof error?.message === "string" ? error.message.toLowerCase() : "";
             if (msg.includes("credit") || msg.includes("limit") || msg.includes("quota") || msg.includes("billing") || msg.includes("insufficient")) {
                 setVapiError("Voice interviews are temporarily unavailable — service credits have been exhausted. Please try again later.");
             } else if (msg.includes("permission") || msg.includes("microphone") || msg.includes("media")) {
@@ -89,33 +92,44 @@ const Agent = ({ userName, userId, type,interviewId,questions } : AgentProps) =>
         }
     }, [interviewId, userId, router]);
 
+    const handleGenerateInterview = useCallback(async (messages: SavedMessage[]) => {
+        if (hasGenerated.current) return;
+        hasGenerated.current = true;
+
+        toast.loading('Creating your interview...', { id: 'generate' });
+        const {success, message} = await generateInterviewFromTranscript(messages);
+        if (success) {
+            toast.success(message, { id: 'generate' });
+            router.push('/');
+        } else {
+            toast.error(message, { id: 'generate' });
+            setMessages([]);
+            setCallStatus(CallStatus.INACTIVE);
+        }
+    }, [router]);
+
     useEffect(() => {
         if(callStatus === CallStatus.FINISHED) {
             if(type === 'generate') {
-                router.push('/');
+                handleGenerateInterview(messages);
             }else{
                 handleGenerateFeedback(messages);
             }
         }
-    }, [messages, callStatus, type, router, handleGenerateFeedback]);
+    }, [messages, callStatus, type, router, handleGenerateFeedback, handleGenerateInterview]);
 
     const handleCall = async () => {
         setCallStatus(CallStatus.CONNECTING);
         setVapiError(null);
         try {
             if (type === "generate") {
-                await vapi.start(
-                    undefined,
-                    undefined,
-                    undefined,
-                    process.env.NEXT_PUBLIC_VAPI_WORKFLOW_ID!,
-                    {
-                        variableValues: {
-                            username: userName,
-                            userid: userId,
-                        },
-                    }
-                );
+                hasGenerated.current = false;
+                setMessages([]);
+                await vapi.start(interviewSetup, {
+                    variableValues: {
+                        username: userName,
+                    },
+                });
             } else {
                 let formattedQuestions = "";
                 if (questions) {

@@ -3,6 +3,8 @@ import {db} from "@/firebase/admin";
 import Groq from "groq-sdk";
 import {feedbackSchema} from "@/constants";
 import {z} from "zod";
+import {createInterview} from "@/lib/interview";
+import {getCurrentUser} from "@/lib/actions/auth.action";
 
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 
@@ -49,6 +51,56 @@ export async function getInterviewById(id: string): Promise<Interview | null>{
     if (!interview.exists) return null;
 
     return { id: interview.id, ...interview.data() } as Interview;
+}
+
+const interviewDetailsSchema = z.object({
+    role: z.string().min(1),
+    level: z.string().min(1),
+    techstack: z.string().min(1),
+    type: z.string().min(1),
+    amount: z.coerce.number().int().min(1).max(20),
+});
+
+export async function generateInterviewFromTranscript(transcript: { role: string; content: string }[]) {
+    try {
+        const user = await getCurrentUser();
+        if (!user) return { success: false, message: 'Please sign in to create an interview.' };
+
+        const completion = await groq.chat.completions.create({
+            model: "llama-3.3-70b-versatile",
+            messages: [
+                {
+                    role: "user",
+                    content: `Below is a voice conversation in which a candidate describes the mock interview they want.
+
+${transcript.map((s) => `- ${s.role}: ${s.content}`).join("\n")}
+
+Return ONLY a JSON object with these keys:
+"role": the job role,
+"level": the experience level,
+"techstack": a comma separated string of technologies,
+"type": one of "Technical", "Behavioral" or "Mixed",
+"amount": the number of questions.
+Use null for anything the candidate did not say.`,
+                },
+            ],
+            temperature: 0,
+            response_format: { type: "json_object" },
+        });
+
+        const details = interviewDetailsSchema.safeParse(
+            JSON.parse(completion.choices[0]?.message?.content || "{}")
+        );
+        if (!details.success) {
+            return { success: false, message: 'Some details were missing. Please start the call again and answer every question.' };
+        }
+
+        await createInterview({ ...details.data, userid: user.id });
+        return { success: true, message: 'Your interview is ready.' };
+    } catch (error: unknown) {
+        console.error("Error generating interview:", error);
+        return { success: false, message: 'Failed to create the interview. Please try again.' };
+    }
 }
 
 export async function createFeedback(params: CreateFeedbackParams) {
